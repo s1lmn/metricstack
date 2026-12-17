@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <title>MetricStack — лаборатория веб-аналитики</title>
+  <meta name="description" content="Интерактивная лаборатория веб-аналитики: магазин, реальные локальные события и воронка продаж.">
+  <link rel="icon" type="image/svg+xml" href="./illustrations/mark.svg">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#main">К содержанию</a>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="./" aria-label="MetricStack, на главную"><img src="./illustrations/mark.svg" width="32" height="32" alt="">Metric<span>Stack</span></a>
+      <nav aria-label="Разделы проекта">
+        <button id="nav-store" data-do="store" aria-current="page">Магазин</button>
+        <button id="nav-dash" data-do="dashboard">Аналитика</button>
+      </nav>
+      <span class="scope"><span aria-hidden="true"></span> Локальная демоверсия</span>
+    </div>
+  </header>
+  <main id="main" class="shell" tabindex="-1"></main>
+  <footer class="footer"><div><strong>MetricStack / лаборатория аналитики</strong><span>Учебный магазин. Нет платежей, аккаунтов или отправки данных.</span></div></footer>
+  <p id="live" class="sr" role="status" aria-live="polite"></p>
+  <noscript><p>Для интерактивного опыта нужен JavaScript. Внешние скрипты не загружаются.</p></noscript>
+</body>
+</html>
