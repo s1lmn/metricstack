@@ -1,5 +1,7 @@
 import {EVENTS, SOURCES, CAMPAIGNS, PRODUCTS, EVENT_LIMIT, item, cartItems, total, validSource, normalize, recoverEvents, admit, analyze, campaignFromParams} from './model.mjs';
 import {preview} from './adapters.mjs';
+import transportConfig from './transport-config.mjs';
+import {createTransport} from './transports.mjs';
 
 const root=document.querySelector('#main');
 const STATUS=document.querySelector('#live');
@@ -21,7 +23,15 @@ if(visit && visit.source!==campaign){ session=uid(); cart={}; visit=null; }
 let page='store', choice='lamp', sourceFilter='all', eventFilter='all', activeEvent='', destination='ga4';
 const captureLimit=`Достигнут лимит ${EVENT_LIMIT} событий. Магазин работает, но новые действия не попадают в аналитику. Очистите события для нового прогона.`;
 let message='', payError=false, duplicateNotice='', captureStatus=events.length>=EVENT_LIMIT?captureLimit:'';
-let purchaseDraft=null;
+let purchaseDraft=null, externalMessage='';
+const transport=createTransport(transportConfig,{onStatus:()=>queueMicrotask(()=>{
+  const key=document.activeElement?.dataset?.key||document.activeElement?.id;
+  render(key);
+})});
+if(transport.vendors.length) document.querySelector('.scope')?.lastChild?.replaceWith(' Тестовое окружение');
+const externalVendors={ga4:'Google Analytics 4',gtm:'контейнер Google Tag Manager',metrica:'Яндекс Метрика'};
+const sdkLabels={loading:'загружается',loaded:'скрипт загружен, приём не подтверждён',failed:'не загрузился или сбой вызова'};
+
 const rubles=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2});
 const time=new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const pct=new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:1});
@@ -49,6 +59,7 @@ function addEvent(draft) {
   if (consent!=='granted') return 'untracked';
   const next=admit(events,draft);
   events=next.events;
+  if (next.code==='accepted') transport.send(next.event);
   if (next.code==='full' || events.length>=EVENT_LIMIT) captureStatus=captureLimit;
   save();
   return next.code;
@@ -75,11 +86,13 @@ function changeQty(sku,delta){
   save();
 }
 function chooseConsent(value){
+  const stopped=value==='denied' && transport.stop();
   if(value==='denied'){
     events=[]; session=uid(); captureStatus=''; duplicateNotice=''; activeEvent=''; sourceFilter='all'; eventFilter='all';
   }
   consent=value; ensureVisit(); save();
   say(value==='granted'?'Локальная аналитика включена.':'Локальная аналитика отключена, события удалены.');
+  if(stopped) location.reload();
 }
 function newSession(newCampaign) {
   session=uid(); campaign=newCampaign; cart={}; purchaseDraft=null; payError=false;
@@ -126,7 +139,20 @@ const statusBox=(m,error=false)=>m?`<p class="state${error?' error':''}" ${error
 const hero=(title,body)=>`<div class="section-top"><div><span class="eyebrow">Бюро Смена / тестовый заказ</span><h1 class="data-title" tabindex="-1">${title}</h1><p class="small">${body}</p></div></div>`;
 function privacy() {
   const headline=consent==='granted'?'Запись событий включена':consent==='denied'?'Запись событий отключена':'Разрешить локальную аналитику?';
-  return `<section class="notice" aria-label="Настройки приватности"><div><strong>${headline}</strong><p class="small">${consent==='granted'?'В этой вкладке • без внешних счётчиков. Отключение стирает историю.':'Ничего не отправляем. Можно пройти покупку и без записи событий.'}</p></div><div class="actions">${consent==='granted'?button('Отключить и удалить события','deny',{tight:true,key:'privacy'}):button('Включить аналитику','grant',{primary:true,tight:true,key:'privacy'})}${consent==='pending'?button('Без аналитики','deny',{tight:true,key:'privacy-deny'}):''}</div></section>`;
+  return `<section class="notice" aria-label="Настройки приватности"><div><strong>${headline}</strong><p class="small">${consent==='granted'?'В этой вкладке. Отключение стирает локальную историю.':'Без записи тоже можно пройти покупку. Внешняя отправка по умолчанию выключена.'}</p></div><div class="actions">${consent==='granted'?button('Отключить и удалить события','deny',{tight:true,key:'privacy'}):button('Включить аналитику','grant',{primary:true,tight:true,key:'privacy'})}${consent==='pending'?button('Без аналитики','deny',{tight:true,key:'privacy-deny'}):''}</div></section>`;
+}
+function testTransmission(){
+  if(!transport.vendors.length) return '';
+  const vendors=transport.vendors.map(v=>externalVendors[v]).join(' и ');
+  const info=transport.vendors.map(v=>transport.status()[v]).some(Boolean) ? transport.vendors.map(v=>externalVendors[v] + ': ' + (sdkLabels[transport.status()[v]]||'ожидание')).join(' · ') : '';
+  return `<section class="notice" aria-label="Внешняя отправка для тестового окружения"><div>
+    <strong>Тестовая отправка во внешние системы</strong>
+    <p class="small">Получатели: ${vendors}. Только новые события после отдельного включения; скрипты могут использовать cookies. После перезагрузки отправка выключена.</p>
+    ${info?`<p class="small" role="status">${esc(info)}</p>`:''}
+    ${externalMessage?`<p class="small" role="alert">${esc(externalMessage)}</p>`:''}
+  </div><div class="actions">
+    ${transport.active?button('Остановить внешнюю отправку','external-stop',{tight:true,key:'external-consent'}):button('Разрешить внешнюю отправку','external-start',{tight:true,key:'external-consent',disabled:consent!=='granted'})}
+  </div></section>`;
 }
 const cartQty=()=>Object.values(cart).reduce((a,b)=>a+b,0);
 const cartButton=()=>button(`Корзина · ${cartQty()}`,'cart',{primary:true,key:'cart'});
@@ -158,7 +184,7 @@ function checkout(){
 }
 function receipt(){
   return lastOrder?`<div class="actions">${button('← В каталог','store')}</div><section class="panel commerce">
-  ${hero(refunded?'Демо-заказ возвращён':'Демо-заказ оплачен','Ни деньги, ни данные во внешние системы не отправлялись.')}
+  ${hero(refunded?'Демо-заказ возвращён':'Демо-заказ оплачен',transport.active?'Деньги не списаны. Приём событий внешней системой не подтверждён.':'Деньги не списаны: это тестовый заказ.')}
   <div class="commerce-row"><div><strong>Сумма заказа</strong><p class="small mono">${esc(lastOrder.order)}</p></div><strong class="money">${currency(total(lastOrder.items))}</strong></div>
   ${statusBox(message)}
   <div class="actions">${button('Посмотреть аналитику','dashboard',{primary:true})}${button('Полный демо-возврат','refund',{disabled:refunded,key:'test-refund'})}</div></section>`:'';
@@ -183,7 +209,7 @@ function dashboard(){
   </div>
   <section class="panel grid-panel"><span class="eyebrow">Номенклатура</span><h2>Товары в покупках</h2>
   ${a.items.length?`<div class="table-wrap" tabindex="0" role="region" aria-label="Показатели по товарам"><table><thead><tr><th scope="col">Товар</th><th scope="col">Куплено, шт.</th><th scope="col">Возвращено, шт.</th><th scope="col">После возвратов</th></tr></thead><tbody>${a.items.map(x=>`<tr><th scope="row">${x.name}</th><td>${x.purchased}</td><td>${x.returned}</td><td>${currency(x.net)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="small">Пока нет оплаченных товаров в выбранном срезе.</p>'}</section>
-  <section class="panel"><div class="section-top"><div><span class="eyebrow">Отладка сбора</span><h2>Журнал и адаптеры</h2><p class="small">${events.length} / ${EVENT_LIMIT} записей в журнале. Адаптеры только показывают payload.</p></div>
+  <section class="panel"><div class="section-top"><div><span class="eyebrow">Отладка сбора</span><h2>Журнал и адаптеры</h2><p class="small">${events.length} / ${EVENT_LIMIT} записей в журнале. Здесь показан предварительный формат события. Приём внешними системами не подтверждается.</p></div>
   <div class="actions">${button('Скачать JSON','export',{tight:true,disabled:!events.length})}${button('Очистить события','clear',{tight:true,disabled:!events.length,danger:true,key:'clear-log'})}</div></div>
   ${statusBox(duplicateNotice)}${a.paid && consent==='granted'?button('Повторить событие покупки','replay',{tight:true,key:'replay'}):''}
   <div class="inspector"><div><div class="log-controls">${pick('Тип события','event-type',[['all','Все события'],...EVENTS.map(e=>[e,labels[e]])],eventFilter)}</div>
@@ -191,7 +217,7 @@ function dashboard(){
   <div>${pick('Формат просмотра','destination',[['ga4','Google Analytics 4'],['metrica','Яндекс Метрика'],['gtm','Google Tag Manager'],['local','Локальное событие']],destination)}
   <p class="small">${chosen?`Выбрано: <code>${chosen.name}</code>`:'Выберите запись из журнала.'}</p>
   <pre aria-label="Просмотр структуры события">${esc(chosen ? (destination==='local'?JSON.stringify(chosen,null,2):selectedPayload?JSON.stringify(selectedPayload,null,2):'Для этого события нет маппинга в выбранном адаптере.') : 'Нет записи для просмотра.')}</pre></div></div></section>
-  <details class="method"><summary>Как считаются метрики и что хранится</summary><p>Визит начинается только после согласия, выбора тестовой кампании или нажатия «Начать новый визит». Воронка требует порядок: вход → просмотр → добавление → оформление → покупка. Оплаченных заказов может быть больше, чем визитов в последнем шаге. Возврат уменьшает выручку, но не удаляет факт покупки.</p><p>Распознаются только три предопределённые комбинации «источник / канал / кампания». Произвольные значения UTM не сохраняются. Журнал живёт в пределах вкладки и не передаётся наружу.</p></details>
+  <details class="method"><summary>Как считаются метрики и что хранится</summary><p>Визит начинается только после согласия, выбора тестовой кампании или нажатия «Начать новый визит». Воронка требует порядок: вход → просмотр → добавление → оформление → покупка. Оплаченных заказов может быть больше, чем визитов в последнем шаге. Возврат уменьшает выручку, но не удаляет факт покупки.</p><p>Распознаются только три предопределённые комбинации «источник / канал / кампания». Произвольные значения UTM не сохраняются. Журнал целиком живёт в пределах вкладки. Отправка новых событий возможна только в отдельной тестовой сборке после дополнительного согласия.</p></details>
   <div class="actions">${button('Начать новый визит','new-visit',{tight:true,key:'test-visit'})}${lastOrder?button('Открыть последний демо-заказ','receipt',{tight:true}):''}</div>`;
 }
 const kpi=(title,val,label,id)=>`<article class="kpi"><p>${title}</p><strong data-testid="${id}">${val}</strong><small>${label}</small></article>`;
@@ -201,7 +227,7 @@ function render(keep){
     else el.removeAttribute('aria-current');
   });
   const result={store,product,cart:cartPage,checkout,receipt,dashboard}[page]();
-  root.innerHTML=privacy()+statusBox(captureStatus,true)+
+  root.innerHTML=privacy()+testTransmission()+statusBox(captureStatus,true)+
     statusBox(storageError?'Хранилище вкладки недоступно. Демо работает до перезагрузки.':'',true)+result;
   if(keep){
     const restored=root.querySelector(`[data-key="${CSS.escape(keep)}"],#${CSS.escape(keep)}`);
@@ -217,6 +243,13 @@ document.addEventListener('click',e=>{
     case 'dashboard':changePage('dashboard');break;
     case 'grant':chooseConsent('granted');render('privacy');break;
     case 'deny':chooseConsent('denied');render('privacy');break;
+    case 'external-start':
+      if(consent!=='granted') break;
+      externalMessage=transport.start(campaign)?'':'Не удалось начать: проверьте изолированное окружение и перезагрузите страницу.';
+      render(key);break;
+    case 'external-stop':
+      if (transport.stop()) location.reload();
+      break;
     case 'product':
       if (!Object.hasOwn(PRODUCTS,value)) return;
       choice=value;message='';log('view_item',[item(choice)]);changePage('product');break;

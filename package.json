@@ -6,8 +6,10 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "start": "node scripts/serve.mjs",
-    "test": "node --test tests/model.test.mjs",
-    "test:browser": "node --test tests/browser.test.mjs",
+    "test": "node --test tests/model.test.mjs tests/transports.test.mjs",
+    "test:browser": "node --test tests/browser.test.mjs tests/staging.browser.test.mjs",
+    "build:staging": "node scripts/build-staging.mjs",
+    "start:staging": "node scripts/serve.mjs --staging",
     "evidence": "node scripts/screenshots.mjs"
   },
   "devDependencies": { "playwright": "1.66.0" }
